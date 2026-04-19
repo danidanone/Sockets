@@ -1,0 +1,7 @@
+Los scripts hacen 5 pasos:
+
+Auto-elevación a admin/root
+Añadir entradas en hosts (sin duplicar)
+keytool -genkeypair → genera keystore.jks automáticamente
+javac DLApacheServer.java
+java DLApacheServer

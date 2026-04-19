@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <title>Sitio 2 — Apache Simulado</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  <link href="https://fonts.googleapis.com/css2?family=Space+Mono:wght@400;700&family=Playfair+Display:wght@400;900&display=swap" rel="stylesheet">
+  <style>
+    :root { --bg:#f5f0e8; --ink:#1a1208; --rust:#c4440a; --sand:#e8dcc8; }
+    *, *::before, *::after { box-sizing:border-box; margin:0; padding:0; }
+    body { background:var(--bg); color:var(--ink); font-family:'Space Mono',monospace; }
+    header { border-bottom:3px solid var(--ink); padding:16px 40px; display:flex; justify-content:space-between; align-items:center; gap:16px; }
+    .logo { font-family:'Playfair Display',serif; font-size:1.4rem; font-weight:900; }
+    .header-right { display:flex; align-items:center; gap:16px; }
+    .tag { font-size:.65rem; letter-spacing:.2em; text-transform:uppercase; border:2px solid var(--ink); padding:4px 10px; }
+    .switch-btn {
+      display:inline-flex; align-items:center; gap:7px;
+      padding:6px 14px; border:2px solid var(--rust); background:transparent; color:var(--rust);
+      text-decoration:none; font-family:'Space Mono',monospace; font-size:.65rem;
+      letter-spacing:.2em; text-transform:uppercase; transition:background .15s,color .15s;
+    }
+    .switch-btn:hover { background:var(--rust); color:#fff; }
+    .switch-btn::before { content:'← '; }
+    .hero { padding:80px 40px 60px; border-bottom:2px solid var(--sand); }
+    .eyebrow { font-size:.65rem; letter-spacing:.2em; color:var(--rust); text-transform:uppercase; margin-bottom:16px; }
+    h1 { font-family:'Playfair Display',serif; font-size:clamp(2.5rem,7vw,5rem); font-weight:900; line-height:1; }
+    .highlight { color:var(--rust); }
+    .desc { margin-top:20px; max-width:500px; line-height:1.8; font-size:.85rem; opacity:.7; }
+    .info-grid { display:grid; grid-template-columns:repeat(3,1fr); border-top:2px solid var(--ink); }
+    .info-cell { padding:28px 32px; border-right:2px solid var(--ink); }
+    .info-cell:last-child { border-right:none; }
+    .info-label { font-size:.6rem; letter-spacing:.15em; text-transform:uppercase; opacity:.5; margin-bottom:8px; }
+    .info-val { font-family:'Playfair Display',serif; font-size:1.5rem; font-weight:900; }
+    footer { padding:20px 40px; border-top:2px solid var(--sand); font-size:.7rem; opacity:.5; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="logo">Sitio<span style="color:var(--rust)">2</span></div>
+    <div class="header-right">
+      <a href="http://www.sitio1.local:8080" class="switch-btn">Sitio 1</a>
+      <div class="tag">VirtualHost :8080</div>
+    </div>
+  </header>
+  <div class="hero">
+    <p class="eyebrow">www.sitio2.local — DocumentRoot sitio2/</p>
+    <h1>Segundo<br><span class="highlight">VirtualHost</span></h1>
+    <p class="desc">
+      Esta página es servida por el segundo VirtualHost definido en
+      <code>DLhttpd.conf</code>. El servidor distingue qué host responder
+      leyendo la cabecera HTTP <strong>Host:</strong> enviada por el cliente
+      en cada petición TCP. Cambia a Sitio 1 usando el botón de la cabecera.
+    </p>
+  </div>
+  <div class="info-grid">
+    <div class="info-cell">
+      <div class="info-label">ServerName</div>
+      <div class="info-val">sitio2.local</div>
+    </div>
+    <div class="info-cell">
+      <div class="info-label">Puerto</div>
+      <div class="info-val">8080</div>
+    </div>
+    <div class="info-cell">
+      <div class="info-label">Error pages</div>
+      <div class="info-val" style="font-size:1rem">404.html desde disco</div>
+    </div>
+  </div>
+  <footer>DLApacheServer.java · Práctica Sockets Java · Sitio 2 — www.sitio2.local</footer>
+</body>
+</html>

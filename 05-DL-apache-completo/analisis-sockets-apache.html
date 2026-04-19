@@ -1,0 +1,382 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<title>Análisis de Sockets en Apache httpd Real</title>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Libre+Baskerville:ital,wght@0,400;0,700;1,400&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg: #fafaf7;
+    --ink: #1c1c1c;
+    --muted: #666;
+    --accent: #c0392b;
+    --code-bg: #f0f0eb;
+    --border: #d8d8cc;
+    --blue: #2563eb;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: var(--bg);
+    color: var(--ink);
+    font-family: 'Libre Baskerville', Georgia, serif;
+    font-size: 16px;
+    line-height: 1.75;
+    max-width: 820px;
+    margin: 0 auto;
+    padding: 60px 32px 80px;
+  }
+  .meta {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: .72rem;
+    letter-spacing: .12em;
+    text-transform: uppercase;
+    color: var(--muted);
+    border-bottom: 2px solid var(--ink);
+    padding-bottom: 12px;
+    margin-bottom: 40px;
+  }
+  h1 {
+    font-size: 2.4rem;
+    font-weight: 700;
+    line-height: 1.15;
+    margin-bottom: 8px;
+  }
+  h1 span { color: var(--accent); }
+  .intro { color: var(--muted); font-style: italic; margin-bottom: 48px; }
+  h2 {
+    font-size: 1.3rem;
+    font-weight: 700;
+    margin: 48px 0 16px;
+    padding-bottom: 6px;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .num {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: .75rem;
+    background: var(--ink);
+    color: var(--bg);
+    border-radius: 3px;
+    padding: 2px 7px;
+  }
+  p { margin-bottom: 16px; }
+  code {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: .82em;
+    background: var(--code-bg);
+    border: 1px solid var(--border);
+    border-radius: 3px;
+    padding: 1px 5px;
+  }
+  pre {
+    background: #1c1c1c;
+    color: #d4d8e2;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: .78rem;
+    line-height: 1.6;
+    border-radius: 6px;
+    padding: 20px 24px;
+    overflow-x: auto;
+    margin: 20px 0;
+  }
+  pre .cmt  { color: #636e72; }
+  pre .fn   { color: #74b9ff; }
+  pre .kw   { color: #fd79a8; }
+  pre .str  { color: #55efc4; }
+  pre .num  { color: #fdcb6e; }
+  .file-badge {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: .68rem;
+    background: var(--code-bg);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    padding: 4px 10px;
+    color: var(--blue);
+    margin-bottom: 8px;
+    display: inline-block;
+  }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: .78rem;
+    margin: 20px 0;
+  }
+  th {
+    text-align: left;
+    background: var(--ink);
+    color: var(--bg);
+    padding: 10px 14px;
+  }
+  td {
+    padding: 9px 14px;
+    border-bottom: 1px solid var(--border);
+    vertical-align: top;
+  }
+  tr:nth-child(even) td { background: var(--code-bg); }
+  td:first-child { color: var(--accent); font-weight: 600; }
+  .note {
+    background: #fff8f0;
+    border-left: 4px solid #e67e22;
+    padding: 14px 18px;
+    margin: 20px 0;
+    font-size: .9rem;
+  }
+  .arch-box {
+    background: var(--code-bg);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 24px;
+    margin: 20px 0;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: .76rem;
+    line-height: 1.9;
+    white-space: pre;
+  }
+  footer {
+    margin-top: 60px;
+    padding-top: 20px;
+    border-top: 1px solid var(--border);
+    font-size: .8rem;
+    color: var(--muted);
+    font-family: 'JetBrains Mono', monospace;
+  }
+</style>
+</head>
+<body>
+
+<div class="meta">Práctica Apache · Análisis código fuente · github.com/apache/httpd</div>
+
+<h1>¿Dónde usa <span>sockets</span><br>Apache httpd?</h1>
+<p class="intro">
+  Análisis del repositorio oficial de Apache HTTP Server (<code>trunk</code>)
+  rastreando el ciclo de vida completo de los sockets TCP, desde la creación
+  hasta el cierre, con referencias exactas a los ficheros fuente en C.
+</p>
+
+<!-- ═══════════════════════════════════════════════════════ -->
+<h2><span class="num">01</span> Arquitectura general de sockets</h2>
+
+<p>Apache no usa los sockets POSIX directamente (<code>socket()</code>, <code>bind()</code>…).
+Los abstrae a través de la librería <strong>APR (Apache Portable Runtime)</strong>,
+que proporciona las funciones <code>apr_socket_*</code>. Esto hace que el mismo
+código funcione en Linux, Windows, macOS y Solaris sin cambios.</p>
+
+<div class="arch-box">  Cliente HTTP
+       │
+       │  TCP SYN → SYN-ACK → ACK
+       ▼
+ ┌─────────────────────────────────────────────────────┐
+ │              server/listen.c                        │
+ │   apr_socket_create()  →  apr_socket_bind()         │
+ │         → apr_socket_listen()                       │
+ │         → apr_socket_accept()   ← bucle infinito    │
+ └──────────────────┬──────────────────────────────────┘
+                    │  socket de cliente (csd)
+                    ▼
+ ┌─────────────────────────────────────────────────────┐
+ │           MPM (prefork / worker / event)            │
+ │   server/mpm/prefork/prefork.c                      │
+ │   server/mpm/worker/worker.c                        │
+ │   server/mpm/event/event.c                          │
+ └──────────────────┬──────────────────────────────────┘
+                    │  conn_rec + apr_socket_t
+                    ▼
+ ┌─────────────────────────────────────────────────────┐
+ │         modules/http/http_core.c                    │
+ │   ap_read_request() → ap_process_request()          │
+ │   apr_socket_opt_set(..., APR_INCOMPLETE_READ, 1)   │
+ │   apr_socket_timeout_set(csd, keep_alive_timeout)   │
+ └─────────────────────────────────────────────────────┘</div>
+
+<!-- ═══════════════════════════════════════════════════════ -->
+<h2><span class="num">02</span> server/listen.c — Creación del socket de escucha</h2>
+
+<p>Es el fichero central. La función <code>make_sock()</code> crea y configura
+el <em>listening socket</em> que Apache mantiene abierto permanentemente para
+aceptar conexiones entrantes.</p>
+
+<div class="file-badge">📄 server/listen.c → make_sock()</div>
+<pre><span class="cmt">/* Equivalente a socket() del sistema */</span>
+stat = <span class="fn">apr_socket_create</span>(&amp;s, server-&gt;bind_addr-&gt;family,
+                       SOCK_STREAM, APR_PROTO_TCP, p);
+
+<span class="cmt">/* SO_REUSEADDR — permite reutilizar el puerto tras reinicio */</span>
+<span class="cmt">/* En Linux (no Windows): evita TIME_WAIT bloqueante          */</span>
+stat = <span class="fn">apr_socket_opt_set</span>(s, APR_SO_REUSEADDR, one);
+
+<span class="cmt">/* TCP_DEFER_ACCEPT: kernel no llama a accept() hasta que    */</span>
+<span class="cmt">/* el cliente envía datos reales (optimización Linux)        */</span>
+stat = <span class="fn">apr_socket_opt_set</span>(s, APR_TCP_DEFER_ACCEPT, <span class="num">1</span>);
+
+<span class="cmt">/* Equivalente a bind() — asigna IP:puerto al socket         */</span>
+stat = <span class="fn">apr_socket_bind</span>(s, server-&gt;bind_addr);
+
+<span class="cmt">/* Equivalente a listen() — cola de conexiones pendientes    */</span>
+stat = <span class="fn">apr_socket_listen</span>(s, backlog);</pre>
+
+<p>La función <code>ap_open_listeners()</code> itera sobre las directivas
+<code>Listen</code> del fichero de configuración y llama a <code>make_sock()</code>
+por cada puerto declarado.</p>
+
+<!-- ═══════════════════════════════════════════════════════ -->
+<h2><span class="num">03</span> MPM prefork — Accept por proceso hijo</h2>
+
+<p>En el MPM <strong>prefork</strong> (modelo clásico: 1 proceso por conexión),
+cada proceso hijo compite por hacer el <code>accept()</code> sobre el socket
+compartido. Apache usa un mutex para evitar el <em>thundering herd problem</em>.</p>
+
+<div class="file-badge">📄 server/mpm/prefork/prefork.c → child_main()</div>
+<pre><span class="cmt">/* Añadir socket de escucha al pollset (epoll/kqueue) */</span>
+pfd-&gt;desc_type = APR_POLL_SOCKET;
+pfd-&gt;desc.s    = lr-&gt;sd;        <span class="cmt">/* lr = ap_listen_rec */</span>
+pfd-&gt;reqevents = APR_POLLIN;    <span class="cmt">/* esperar datos entrantes */</span>
+<span class="fn">apr_pollset_add</span>(pollset, pfd);
+
+<span class="cmt">/* Mutex: solo un proceso entra en accept() a la vez       */</span>
+<span class="fn">SAFE_ACCEPT</span>(accept_mutex_on());
+
+<span class="cmt">/* Equivalente a accept() — crea socket de cliente (csd)  */</span>
+stat = <span class="fn">apr_socket_accept</span>(&amp;csd, lr-&gt;sd, ptrans);
+
+<span class="fn">SAFE_ACCEPT</span>(accept_mutex_off());
+
+<span class="cmt">/* Procesar la conexión HTTP */</span>
+current_conn = <span class="fn">ap_run_create_connection</span>(ptrans, ap_server_conf,
+                  csd, my_child_num, sbh, bucket_alloc);</pre>
+
+<!-- ═══════════════════════════════════════════════════════ -->
+<h2><span class="num">04</span> MPM event — El modelo asíncrono moderno</h2>
+
+<p>El MPM <strong>event</strong> (por defecto desde Apache 2.4) resuelve el
+"keep-alive problem": en lugar de bloquear un thread entero por conexión en
+espera, usa un <em>listener thread</em> dedicado con sockets <strong>no
+bloqueantes</strong> y <code>epoll</code> (Linux) / <code>kqueue</code> (BSD)
+para gestionar miles de conexiones simultáneas con muy pocos threads.</p>
+
+<div class="file-badge">📄 server/mpm/event/event.c</div>
+<pre><span class="cmt">/* Listener thread: gestiona sockets en keep-alive,        */</span>
+<span class="cmt">/* write-completion y closing con non-blocking I/O          */</span>
+
+<span class="cmt">/* Estado de conexión gestionado por el listener */</span>
+cs-&gt;pub.state = CONN_STATE_READ_REQUEST_LINE;  <span class="cmt">/* leyendo */</span>
+cs-&gt;pub.state = CONN_STATE_WRITE_COMPLETION;   <span class="cmt">/* enviando */</span>
+cs-&gt;pub.state = CONN_STATE_LINGER;             <span class="cmt">/* cerrando */</span>
+
+<span class="cmt">/* Cierre forzado de todos los sockets (shutdown ungraceful) */</span>
+<span class="fn">close_worker_sockets</span>();
+
+<span class="cmt">/* Pasar conexión SSL al modelo worker (bloqueante) */</span>
+<span class="kw">if</span> (c-&gt;clogging_input_filters &amp;&amp; !c-&gt;aborted) {
+    <span class="fn">ap_run_process_connection</span>(c);  <span class="cmt">/* mod_ssl bloquea */</span>
+}</pre>
+
+<div class="note">
+  💡 El MPM event usa <code>apr_pollset</code> (abstracción de epoll/kqueue) para 
+  monitorizar el estado de los sockets sin bloquear ningún thread de trabajo. 
+  Los threads solo se asignan cuando hay datos reales que procesar.
+</div>
+
+<!-- ═══════════════════════════════════════════════════════ -->
+<h2><span class="num">05</span> modules/http/http_core.c — Keep-Alive</h2>
+
+<p>Una vez que el MPM entrega el socket al módulo HTTP, este gestiona el
+ciclo Keep-Alive: reutilizar el mismo socket TCP para múltiples peticiones
+HTTP, configurando timeouts dinámicos.</p>
+
+<div class="file-badge">📄 modules/http/http_core.c → ap_process_http_sync_connection()</div>
+<pre><span class="fn">apr_socket_t</span> *csd = NULL;
+
+<span class="kw">while</span> ((r = <span class="fn">ap_read_request</span>(c)) != NULL) {
+
+    <span class="kw">if</span> (r-&gt;status == HTTP_OK) {
+        <span class="fn">ap_process_request</span>(r);
+    }
+
+    <span class="cmt">/* Obtener el socket crudo de la conexión */</span>
+    <span class="kw">if</span> (!csd) csd = <span class="fn">ap_get_conn_socket</span>(c);
+
+    <span class="cmt">/* Activar lectura parcial para Keep-Alive */</span>
+    <span class="fn">apr_socket_opt_set</span>(csd, APR_INCOMPLETE_READ, <span class="num">1</span>);
+
+    <span class="cmt">/* Timeout dinámico: esperar siguiente petición */</span>
+    <span class="fn">apr_socket_timeout_set</span>(csd, keep_alive_timeout);
+}</pre>
+
+<!-- ═══════════════════════════════════════════════════════ -->
+<h2><span class="num">06</span> modules/ssl/ssl_engine_io.c — Sockets SSL</h2>
+
+<p>El módulo <strong>mod_ssl</strong> envuelve el socket TCP en una capa TLS
+mediante OpenSSL. Reemplaza las funciones de lectura/escritura del socket por
+versiones SSL-aware registradas como filtros de Apache.</p>
+
+<div class="file-badge">📄 modules/ssl/ssl_engine_io.c</div>
+<pre><span class="cmt">/* mod_ssl registra filtros de I/O sobre el apr_socket_t    */</span>
+<span class="cmt">/* ssl_io_filter_input → SSL_read()  en vez de recv()       */</span>
+<span class="cmt">/* ssl_io_filter_output → SSL_write() en vez de send()      */</span>
+
+<span class="cmt">/* Handshake TLS inicial */</span>
+<span class="fn">SSL_accept</span>(ssl);   <span class="cmt">/* bloqueante → por eso el MPM event  */</span>
+                   <span class="cmt">/* cae back al modo worker para SSL    */</span>
+
+<span class="cmt">/* Lectura cifrada a través del socket */</span>
+rc = <span class="fn">SSL_read</span>(ssl, buf, bufsize);
+
+<span class="cmt">/* Escritura cifrada */</span>
+rc = <span class="fn">SSL_write</span>(ssl, buf, bufsize);</pre>
+
+<div class="note">
+  🔐 Apache 2.0+ incluye <code>mod_ssl</code> bajo <code>modules/ssl/</code>.
+  Configura y escucha conexiones sobre sockets de red cifrados con SSL llamando
+  a OpenSSL (o las instalaciones SSL nativas del SO).
+</div>
+
+<!-- ═══════════════════════════════════════════════════════ -->
+<h2><span class="num">07</span> Tabla resumen — Ficheros y funciones clave</h2>
+
+<table>
+  <thead><tr><th>Función APR / C</th><th>Fichero en httpd</th><th>Equivalente POSIX</th><th>Descripción</th></tr></thead>
+  <tbody>
+    <tr><td>apr_socket_create()</td><td>server/listen.c</td><td>socket()</td><td>Crea el socket TCP de escucha</td></tr>
+    <tr><td>apr_socket_opt_set(SO_REUSEADDR)</td><td>server/listen.c</td><td>setsockopt()</td><td>Reutilizar puerto tras reinicio</td></tr>
+    <tr><td>apr_socket_opt_set(TCP_DEFER_ACCEPT)</td><td>server/listen.c</td><td>setsockopt()</td><td>Optimización kernel Linux</td></tr>
+    <tr><td>apr_socket_bind()</td><td>server/listen.c</td><td>bind()</td><td>Asigna IP:puerto</td></tr>
+    <tr><td>apr_socket_listen()</td><td>server/listen.c</td><td>listen()</td><td>Cola de conexiones pendientes</td></tr>
+    <tr><td>apr_socket_accept()</td><td>prefork.c / event.c</td><td>accept()</td><td>Acepta conexión → socket cliente</td></tr>
+    <tr><td>apr_pollset_add() / poll()</td><td>prefork.c / event.c</td><td>epoll_ctl()</td><td>Monitorizar múltiples sockets</td></tr>
+    <tr><td>apr_socket_opt_set(INCOMPLETE_READ)</td><td>modules/http/http_core.c</td><td>setsockopt()</td><td>Keep-Alive: lectura parcial</td></tr>
+    <tr><td>apr_socket_timeout_set()</td><td>modules/http/http_core.c</td><td>setsockopt(SO_RCVTIMEO)</td><td>Timeout dinámico Keep-Alive</td></tr>
+    <tr><td>SSL_accept() / SSL_read() / SSL_write()</td><td>modules/ssl/ssl_engine_io.c</td><td>OpenSSL API</td><td>Sockets cifrados TLS</td></tr>
+    <tr><td>apr_socket_close()</td><td>server/listen.c / event.c</td><td>close()</td><td>Cierre del socket</td></tr>
+    <tr><td>close_worker_sockets()</td><td>server/mpm/event/event.c</td><td>close() en bucle</td><td>Shutdown forzado (SIGTERM)</td></tr>
+  </tbody>
+</table>
+
+<!-- ═══════════════════════════════════════════════════════ -->
+<h2><span class="num">08</span> Comparativa: Apache real vs. ApacheServer.java</h2>
+
+<table>
+  <thead><tr><th>Concepto</th><th>Apache real (C + APR)</th><th>ApacheServer.java</th></tr></thead>
+  <tbody>
+    <tr><td>Socket de escucha</td><td>apr_socket_create + apr_socket_listen</td><td>new ServerSocket(port)</td></tr>
+    <tr><td>SO_REUSEADDR</td><td>apr_socket_opt_set(APR_SO_REUSEADDR)</td><td>serverSocket.setReuseAddress(true)</td></tr>
+    <tr><td>Accept</td><td>apr_socket_accept()</td><td>serverSocket.accept()</td></tr>
+    <tr><td>Multithreading</td><td>MPM prefork/worker/event</td><td>ThreadPoolExecutor</td></tr>
+    <tr><td>Keep-Alive timeout</td><td>apr_socket_timeout_set()</td><td>clientSocket.setSoTimeout()</td></tr>
+    <tr><td>SSL</td><td>mod_ssl + OpenSSL → SSL_accept()</td><td>SSLServerSocket (javax.net.ssl)</td></tr>
+    <tr><td>VirtualHosts</td><td>httpd.conf → ap_vhost_matches()</td><td>resolveVirtualHost() por Host:</td></tr>
+    <tr><td>Logs</td><td>mod_log_config → Combined Format</td><td>AccessLogger.log() idem</td></tr>
+    <tr><td>Poll/epoll</td><td>apr_pollset (epoll/kqueue)</td><td>No implementado (JVM gestiona)</td></tr>
+  </tbody>
+</table>
+
+<footer>
+  Análisis basado en github.com/apache/httpd (trunk) ·
+  Ficheros: server/listen.c · server/mpm/prefork/prefork.c ·
+  server/mpm/event/event.c · modules/http/http_core.c ·
+  modules/ssl/ssl_engine_io.c
+</footer>
+</body>
+</html>
